@@ -10,7 +10,10 @@ from pydantic import BaseModel, Field
 class CreateTicketRequest(BaseModel):
     conversation_id: int
     description: str = Field(min_length=1)
-    ticket_type: Literal["售后", "投诉", "咨询"]
+    ticket_type: Literal["售后", "退款", "投诉", "咨询"]
+    order_id: str | None = None
+    priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    attachment_urls: list[str] = Field(default_factory=list)
 
 
 class CreateTicketResponse(BaseModel):

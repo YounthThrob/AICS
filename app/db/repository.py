@@ -93,6 +93,36 @@ async def create_ticket(conversation_id: int, description: str, ticket_type: str
     return ticket_no
 
 
+async def list_user_tickets(
+    user_id: str,
+    ticket_no: str | None = None,
+    limit: int = 5,
+) -> list[dict]:
+    """按用户归属查询工单进度(v2.0 change-05: 关联 conversations.user_id 强校验归属)。"""
+    async with db.async_session() as s:
+        q = (
+            select(Ticket)
+            .join(Conversation, Ticket.conversation_id == Conversation.id)
+            .where(Conversation.user_id == user_id)
+            .order_by(Ticket.created_at.desc())
+            .limit(limit)
+        )
+        if ticket_no:
+            q = q.where(Ticket.ticket_no == ticket_no)
+        rows = list((await s.execute(q)).scalars())
+        return [
+            {
+                "ticket_no": r.ticket_no,
+                "conversation_id": r.conversation_id,
+                "ticket_type": r.ticket_type,
+                "status": r.status,
+                "description": r.description,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
+
+
 # ---- ch07 会话上下文管理(滑窗 + 异步摘要)----
 
 

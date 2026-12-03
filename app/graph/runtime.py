@@ -10,7 +10,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 
 from app.config import settings
-from app.core import budget, guardrails, memory, summarizer
+from app.core import budget, guardrails, handover, memory, summarizer
 from app.core.observability import attach_observability
 from app.core.session_lock import ConversationBusyError, acquire_conversation_lock
 from app.db import repository
@@ -165,6 +165,14 @@ async def run_turn(user_id, message, conversation_id) -> dict:
     """非流式:落 user 消息 → ainvoke → 返回终态(供 /api/agent、eval)。遇 interrupt 带 orders。"""
     cid, summary, upto, layer1 = await _ensure_conversation(user_id, conversation_id)
     async with acquire_conversation_lock(cid):
+        if handover.is_ai_muted(cid):
+            await repository.append_message(cid, "user", content=message)
+            logger.info("handover 静音 AI: 消息已转发坐席 conv=%s", cid)
+            return {
+                "conversation_id": cid,
+                "state": {"answer": "", "messages": [], "handover_muted": True},
+                "interrupt": None,
+            }
         safe, block_msg = guardrails.check_input_safety(message)
         if not safe:
             logger.warning("guardrails 拦截输入 conv=%s user=%s", cid, user_id)
@@ -247,6 +255,11 @@ async def stream_turn(user_id, message, conversation_id) -> AsyncIterator[dict]:
     """流式:落 user 消息 → astream 多模式 → 事件 dict(供 /api/chat 转 SSE)。"""
     cid, summary, upto, layer1 = await _ensure_conversation(user_id, conversation_id)
     async with acquire_conversation_lock(cid):
+        if handover.is_ai_muted(cid):
+            await repository.append_message(cid, "user", content=message)
+            logger.info("handover 流式静音 AI: 消息已转发坐席 conv=%s", cid)
+            yield {"type": "done", "conversation_id": cid}
+            return
         safe, block_msg = guardrails.check_input_safety(message)
         if not safe:
             logger.warning("guardrails 拦截流式输入 conv=%s user=%s", cid, user_id)

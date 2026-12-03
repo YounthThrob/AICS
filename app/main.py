@@ -19,6 +19,7 @@ from app.api.chat import router as chat_router
 from app.api.conversations import router as conversations_router
 from app.api.extract import router as extract_router
 from app.api.feedback import router as feedback_router
+from app.api.handover import router as handover_router
 from app.api.jobs import router as jobs_router
 from app.api.kb import router as kb_router
 from app.api.observability import router as observability_router
@@ -98,6 +99,7 @@ app.include_router(extract_router)
 app.include_router(agent_router)
 app.include_router(conversations_router)
 app.include_router(feedback_router)
+app.include_router(handover_router)
 app.include_router(review_router)
 app.include_router(topics_router)
 app.include_router(acceptance_router)
