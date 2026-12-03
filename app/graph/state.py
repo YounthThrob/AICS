@@ -27,6 +27,10 @@ class ConversationState(TypedDict, total=False):
     user_id: str
     conversation_id: int
     intent: str            # 九类之一(ch08 增「人工」)
+    intents: list[str]     # v2.0 change-03: 多标签意图列表
+    high_emotion: bool     # v2.0 change-03: 高情绪/不满标记
+    expanded_keywords: list[str]  # v2.0 change-03: 前置分析扩展词
+    knowledge_weak_note: str      # v2.0 change-03: 复合意图下知识不足提示
     resolved_query: str    # 指代消解+改写后的完整问句(下游检索/判意图都用它)
     intent_confidence: float  # 意图 JSON 的 confidence(0-1)
     order_id: str          # refund_flow:抽到/点选回填的订单号

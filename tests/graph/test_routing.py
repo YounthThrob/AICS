@@ -32,8 +32,9 @@ def test_route_by_intent_unknown_defaults_business():
 
 
 def test_intent_to_route_covers_nine_classes():
-    assert set(INTENT_TO_ROUTE) == {
-        "投诉", "闲聊", "其他", "商品咨询", "退款退货", "售后", "人工", "物流", "订单"}
+    for label in ("投诉", "闲聊", "其他", "商品咨询", "退款退货", "售后", "人工", "物流", "订单",
+                  "退款申请", "保修维修", "退货进度"):
+        assert label in INTENT_TO_ROUTE
 
 
 def test_confidence_gate():

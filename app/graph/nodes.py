@@ -18,11 +18,11 @@ from app.core.confidence import compute_evidence_confidence, snapshot_from_hits
 from app.core.llm import get_chat_model
 from app.core.observability import tag_intent
 from app.core.prompts import (
-    AGENT_SYSTEM, COMPLAINT_REPLY_TEXT, FALLBACK_REPLY_TEXT,
+    AGENT_SYSTEM, COMPLAINT_REPLY_TEXT, EMPATHY_HINT, FALLBACK_REPLY_TEXT,
     REFUND_JUDGE_HINT, SCRIPT_REPLY_CHITCHAT, SCRIPT_REPLY_OTHER,
 )
 from app.db import repository
-from app.graph.routing import INTENT_TO_ROUTE
+from app.graph.routing import INTENT_TO_ROUTE, route_by_intent
 from app.tools import business, engine, registry
 
 logger = logging.getLogger(__name__)
@@ -192,15 +192,86 @@ async def classify_intent(state) -> dict:
             "trace": {"intent": intent, "intent_confidence": conf, "route": route}}
 
 
+async def analyze_turn(state) -> dict:
+    """v2.0 change-03 合并前置节点:单次调用完成指代消解 + 多标签意图 + 情绪标记 + 检索扩展词。"""
+    query = _user_text(state)
+    history = _history_text(state)
+    logger.info("history_ctx conv=%s(摘要行+滑窗)\n%s",
+                state.get("conversation_id"), history or "(无历史)")
+    r = await intent_mod.analyze_turn(query, history)
+    resolved = r["resolved_query"]
+    intents = r["intents"]
+    primary = r["intent"]
+    conf = r["confidence"]
+    high_emotion = bool(r.get("high_emotion"))
+    expanded = r.get("expanded_keywords") or []
+    route = route_by_intent({"intents": intents, "intent": primary})
+    tag_intent(primary, conf)
+    mode = "rewrite" if resolved != query else "passthrough"
+    return {
+        "resolved_query": resolved,
+        "intents": intents,
+        "intent": primary,
+        "intent_confidence": conf,
+        "high_emotion": high_emotion,
+        "expanded_keywords": expanded,
+        "route": route,
+        "trace": {
+            "coref": mode,
+            "intent": primary,
+            "intents": intents,
+            "intent_confidence": conf,
+            "high_emotion": high_emotion,
+            "route": route,
+            "fastpath": bool(r.get("fastpath")),
+        },
+    }
+
+
+async def prefetch_context(state) -> dict:
+    """v2.0 change-03 复合意图预取节点:并行准备知识证据(若有商品咨询),弱证据不阻断主业务查单。"""
+    intents = state.get("intents") or []
+    out: dict = {"trace": {"hybrid_prefetch": intents}}
+    if "商品咨询" in intents:
+        kr = await retrieve_knowledge(state)
+        out["evidence_confidence"] = kr.get("evidence_confidence", 0.0)
+        out["retrieved_snapshot"] = kr.get("retrieved_snapshot", [])
+        if kr.get("evidence_strong"):
+            out["evidence_strong"] = True
+            out["evidence"] = kr.get("evidence", "")
+            out["citations"] = kr.get("citations", [])
+        else:
+            out["evidence_strong"] = False
+            out["knowledge_weak_note"] = (
+                "\n\n## 政策检索提示\n"
+                "用户问题中的政策/规则部分未检索到充分依据，请如实说明该部分需人工确认，但仍正常处理其余订单/物流诉求。\n"
+            )
+            try:
+                await repository.insert_low_confidence(
+                    state.get("conversation_id"),
+                    _user_text(state),
+                    kr.get("fallback_source") or "retrieval_low_conf",
+                    f"hybrid_prefetch evidence_confidence={kr.get('evidence_confidence', 0.0):.3f}",
+                    retrieved_chunks=kr.get("retrieved_snapshot") or [],
+                )
+            except Exception:
+                logger.warning("hybrid_prefetch 低置信落池失败(已忽略)", exc_info=True)
+    return out
+
+
 async def retrieve_knowledge(state) -> dict:
-    """知识类强制检索(复用 ch03/04 检索器):产出编号证据 + 证据强弱信号。
-    ch09 把 ch05 最简机械闸升级成正式置信度闸(四信号加权,阈值评估集校准),
-    闸位不动:检索后、进 Agent 前。快照规则:只要走了检索就存 Top3 快照——
-    闸不过随落池写库;闸都过留在 state 供事后 👎 回捞(踩的往往是「检到了但答砸」)。"""
-    query_raw = _user_text(state)
-    u = await query_understanding.understand(query_raw)
-    query = u["standard"]
-    bm25_text = query + (" " + " ".join(u["expanded"]) if u["expanded"] else "")
+    """知识类强制检索(v2.0 change-03: 优先使用 resolved_query 修复多轮指代丢失;
+    已有前置扩展词时复用,避免二次调 query_understanding)。"""
+    query_raw = state.get("resolved_query") or _user_text(state)
+    pre_expanded = state.get("expanded_keywords") or []
+    if pre_expanded:
+        query = query_raw
+        expanded = pre_expanded
+    else:
+        u = await query_understanding.understand(query_raw)
+        query = u["standard"]
+        expanded = u["expanded"]
+    bm25_text = query + (" " + " ".join(expanded) if expanded else "")
 
     hits = await retrieval.search_knowledge(
         query, strategy="hybrid_rerank", bm25_text=bm25_text)
@@ -257,8 +328,12 @@ def _turn_context(state) -> str:
     ss = memory.summary_system(state.get("summary"))
     if ss is not None:
         parts.append("\n\n" + ss.content)     # 摘要排最前:它讲的是更早发生的事
+    if state.get("high_emotion"):
+        parts.append(EMPATHY_HINT)
     if state.get("evidence"):
         parts.append(_KNOWLEDGE_EVIDENCE_HINT + state["evidence"])
+    if state.get("knowledge_weak_note"):
+        parts.append(state["knowledge_weak_note"])
     if state.get("route") == "refund_flow":
         payload = {
             "order_data": state.get("order_data", {}),

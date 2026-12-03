@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 ANSWER_NODES = {"main_agent"}
 # 确定性节点把答复写在 state['answer'],整块作为 delta 吐出
 DETERMINISTIC_ANSWER_NODES = {"script_reply", "complaint_reply", "fallback_reply", "agent_limit_fallback"}
-# 产出编号引用的检索节点(知识路 retrieve_knowledge + 退款政策路 retrieve_policy)
-CITATION_NODES = {"retrieve_knowledge", "retrieve_policy"}
+# 产出编号引用的检索节点(知识路 retrieve_knowledge + 退款政策路 retrieve_policy + 混合预取 prefetch_context)
+CITATION_NODES = {"retrieve_knowledge", "retrieve_policy", "prefetch_context"}
 
 _graph = None
 _cm = None  # AsyncSqliteSaver context manager,持有以免被 GC
@@ -110,6 +110,7 @@ def _graph_input(user_id: str, message: str, cid: int, msg_id: int,
             "evidence_strong": False, "citations": [],
             "evidence_confidence": 0.0, "fallback_source": "", "retrieved_snapshot": [],
             "resolved_query": "", "intent_confidence": 0.0,
+            "intents": [], "high_emotion": False, "expanded_keywords": [], "knowledge_weak_note": "",
             "order_id": "", "order_data": {}, "refund_eligibility": {},
             "summary": summary, "summary_upto_msg_id": summary_upto,
             "layer1_from_msg_id": layer1_from,

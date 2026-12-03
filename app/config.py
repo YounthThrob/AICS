@@ -106,6 +106,10 @@ class Settings(BaseSettings):
     auth_jwt_secret: str = "mewhelp-dev-secret-change-me"    # 生产环境务必通过 .env 覆盖
     auth_jwt_ttl_seconds: int = 86400
     guardrails_enabled: bool = True
+    # v2.0 多意图混合路由(change-03): 可选开启本地 ONNX 分类器快路径
+    classifier_fastpath_enabled: bool = False
+    classifier_url: str = "http://127.0.0.1:8110"
+    classifier_fastpath_threshold: float = 0.85
 
 
 settings = Settings()

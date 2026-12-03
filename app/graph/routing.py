@@ -6,24 +6,44 @@ from langchain_core.messages import AIMessage
 
 from app.config import settings
 
-# 九类意图 → 五出口(写死的分流规则,spec §3.1 / README route_by_intent;
-# 返回值 = build.py 条件边映射键,单一来源不漂移)
+# 意图 → 路由出口映射(兼容 v1.0 九类 + v2.0 细化售后/退货进度/保修维修)
 INTENT_TO_ROUTE: dict[str, str] = {
     "投诉": "escalate",
     "闲聊": "fallback_script",
     "其他": "fallback_script",
     "商品咨询": "knowledge",
     "退款退货": "refund_flow",
-    "售后": "refund_flow",
-    "人工": "business",   # ch08:明确要求建工单/转人工 → 主力 Agent 走 create_ticket 确认流
+    "退款申请": "refund_flow",
+    "售后": "refund_flow",       # 保留 v1.0 兼容键;v2.0 analyze_turn 已细分为保修维修/退货进度/退款申请
+    "保修维修": "business",      # v2.0 change-03: 走 query_warranty 等售后工具,不再误进退款链
+    "退货进度": "business",      # v2.0 change-03: 走 query_return_status,不再误进退款链
+    "人工": "business",
     "物流": "business",
     "订单": "business",
 }
 
+_BUSINESS_INTENTS = {"物流", "订单", "人工", "保修维修", "退货进度"}
+
 
 def route_by_intent(state) -> str:
-    """按意图分流;未知意图保守归 business(让 Agent 自己应对)。"""
-    return INTENT_TO_ROUTE.get(state.get("intent", ""), "business")
+    """按单意图或多标签意图分流(v2.0 change-03):
+    - 仅纯闲聊/纯其他 → fallback_script
+    - 仅纯投诉(不含具体业务诉求) → escalate
+    - 复合意图(含业务+知识 / 投诉+业务 / 退款+其他) → hybrid_prefetch
+    - 其余单一意图按 INTENT_TO_ROUTE 分流。"""
+    intents = state.get("intents") or []
+    if len(intents) >= 2:
+        non_complaint = [i for i in intents if i != "投诉"]
+        # 投诉 + 单一/多项业务诉求 → 走混合预取(先安抚再办事),绝不直接被纯投诉模板截断
+        if non_complaint:
+            if len(non_complaint) == 1 and non_complaint[0] == "商品咨询":
+                return "knowledge"
+            if len(non_complaint) == 1 and non_complaint[0] in _BUSINESS_INTENTS:
+                return "business"
+            return "hybrid_prefetch"
+        return "escalate"
+    primary = intents[0] if intents else state.get("intent", "")
+    return INTENT_TO_ROUTE.get(primary, "business")
 
 
 def confidence_gate(state) -> str:
