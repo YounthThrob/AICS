@@ -5,6 +5,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -20,6 +21,7 @@ from app.api.conversations import router as conversations_router
 from app.api.extract import router as extract_router
 from app.api.feedback import router as feedback_router
 from app.api.handover import router as handover_router
+from app.api.health import router as health_router
 from app.api.jobs import router as jobs_router
 from app.api.kb import router as kb_router
 from app.api.observability import router as observability_router
@@ -28,23 +30,23 @@ from app.api.review import router as review_router
 from app.api.topics import router as topics_router
 from app.config import settings
 from app.core.guardrails import PIIRedactFilter
+from app.core.logging_utils import JsonLogFormatter, RequestIDMiddleware
 from app.graph import runtime
 
-# 让 app.* 的 INFO 日志可见(uvicorn 默认不给 app 记录器配 INFO handler,
-# 否则 ch05 log 节点的 turn trace——验收1 靠它观测「强制检索节点被走到」——不会输出)
+# 让 app.* 的 INFO 日志可见，并在 v2.0 升级为 JSON 结构化 + 轮转日志 + PII 脱敏
 _applog = logging.getLogger("app")
 if not _applog.handlers:
-    _fmt = logging.Formatter("%(levelname)s:%(name)s:%(message)s")
+    _fmt = JsonLogFormatter()
     _pii_filter = PIIRedactFilter()
     _h = logging.StreamHandler()
     _h.setFormatter(_fmt)
     _h.addFilter(_pii_filter)
     _applog.addHandler(_h)
-    # 同时落项目内 log/app.log:稳定的 tail 目标(app.* 决策日志,不含 uvicorn HTTP 噪声,
-    # 因 propagate=False + uvicorn 日志不经 app 记录器)。目录随启动自建,已 gitignore。
     _log_dir = Path(__file__).resolve().parent.parent / "log"
     _log_dir.mkdir(parents=True, exist_ok=True)
-    _fh = logging.FileHandler(_log_dir / "app.log", encoding="utf-8")
+    _fh = RotatingFileHandler(
+        _log_dir / "app.log", maxBytes=50 * 1024 * 1024, backupCount=5, encoding="utf-8"
+    )
     _fh.setFormatter(_fmt)
     _fh.addFilter(_pii_filter)
     _applog.addHandler(_fh)
@@ -77,6 +79,8 @@ async def lifespan(app: FastAPI):
     await runtime.init_graph()
     yield
     await runtime.close_graph()
+    from app.db.base import engine
+    await engine.dispose()
 
 
 def _check_context_budget() -> None:
@@ -92,7 +96,9 @@ def _check_context_budget() -> None:
                      b.window, b.fixed, b.peak, budget.describe(b))
 
 
-app = FastAPI(title="MewHelp", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="MewHelp", version="2.0.0", lifespan=lifespan)
+app.add_middleware(RequestIDMiddleware)
+app.include_router(health_router)
 app.include_router(actions_router)
 app.include_router(chat_router)
 app.include_router(extract_router)
