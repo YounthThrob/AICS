@@ -7,6 +7,8 @@ adapters 每次调用新建 session——Server 侧加工具,客服系统不重�
 权限/格式化只认我们侧:Server 自报的用途描述仅供模型参考,能不能调按 registry.WRITE_TOOLS。"""
 import asyncio
 import logging
+import time
+from dataclasses import dataclass, field
 
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
@@ -68,18 +70,67 @@ async def _get_tools_of(*, server_name: str):
     return await get_client().get_tools(server_name=server_name)
 
 
-async def fetch_mcp_specs() -> list[ToolSpec]:
-    specs: list[ToolSpec] = []
-    for server in _connections():
-        try:
-            # 我们侧超时封顶:连接拒绝会快速失败,但 Server 假死(TCP 接了不回话)只受 adapters
-            # 默认超时保护——现问现拿每步都拉清单,最坏延迟必须封住
-            tools = await asyncio.wait_for(_get_tools_of(server_name=server),
-                                           timeout=settings.mcp_tool_timeout)
-        except Exception as e:  # noqa: BLE001 单台不可达/假死:告警+跳过,不拖垮本轮对话
+@dataclass
+class _ServerCache:
+    specs: list[ToolSpec] = field(default_factory=list)
+    updated_at: float = 0.0
+    failures: int = 0
+    circuit_open_until: float = 0.0
+
+
+_cache: dict[str, _ServerCache] = {}
+
+
+def reset_cache() -> None:
+    """清空 MCP 清单缓存与熔断状态(单测/运维强制刷新用)。"""
+    _cache.clear()
+
+
+async def _fetch_one_server(server: str, *, force_refresh: bool = False) -> list[ToolSpec]:
+    now = time.monotonic()
+    st = _cache.setdefault(server, _ServerCache())
+
+    # 1. 熔断开启期间直接跳过,热路径零等待
+    if not force_refresh and st.circuit_open_until > now:
+        return list(st.specs)
+
+    # 2. 命中有效 TTL 缓存直接返回
+    ttl = settings.mcp_cache_ttl_seconds
+    if not force_refresh and ttl > 0 and st.updated_at > 0 and (now - st.updated_at) < ttl:
+        return list(st.specs)
+
+    try:
+        tools = await asyncio.wait_for(_get_tools_of(server_name=server),
+                                       timeout=settings.mcp_tool_timeout)
+    except Exception as e:  # noqa: BLE001 单台不可达/假死:告警+累计熔断,不拖垮本轮对话
+        st.failures += 1
+        if st.failures >= settings.mcp_circuit_breaker_threshold:
+            st.circuit_open_until = now + settings.mcp_circuit_breaker_cooldown
+            logger.warning("MCP Server「%s」连续失败 %s 次,熔断 %.0fs:%s",
+                           server, st.failures, settings.mcp_circuit_breaker_cooldown, type(e).__name__)
+        else:
             logger.warning("MCP Server「%s」不可达,本轮跳过其工具:%s", server, type(e).__name__)
-            continue
-        for t in tools:
-            specs.append(registry.spec_from_langchain_tool(
-                t, source="mcp", mcp_server=server, format_result=FORMATTERS.get(t.name)))
+        return list(st.specs)
+
+    built = [
+        registry.spec_from_langchain_tool(
+            t, source="mcp", mcp_server=server, format_result=FORMATTERS.get(t.name))
+        for t in tools
+    ]
+    st.specs = built
+    st.updated_at = now
+    st.failures = 0
+    st.circuit_open_until = 0.0
+    return list(built)
+
+
+async def fetch_mcp_specs(*, force_refresh: bool = False) -> list[ToolSpec]:
+    """并发拉取多台 MCP Server 工具清单(v2.0 change-04: TTL 缓存 + 熔断保护)。"""
+    servers = list(_connections())
+    results = await asyncio.gather(
+        *(_fetch_one_server(s, force_refresh=force_refresh) for s in servers)
+    )
+    specs: list[ToolSpec] = []
+    for part in results:
+        specs.extend(part)
     return specs

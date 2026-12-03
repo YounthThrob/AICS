@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.auth import AuthUser, require_roles, resolve_user_id
+from app.core.rate_limit import check_rate_limit
 from app.graph import runtime
 from app.schemas.chat import ChatRequest
 
@@ -33,6 +34,7 @@ async def chat(
     user: AuthUser = Depends(require_roles("customer", "admin")),
 ):
     effective_user_id = resolve_user_id(user, req.user_id)
+    check_rate_limit(effective_user_id)
 
     async def event_stream() -> AsyncIterator[str]:
         try:
@@ -51,6 +53,10 @@ async def chat(
                     yield _sse({"event": "actions", "items": ev["items"]})
                 elif ev["type"] == "done":
                     yield _sse({"event": "done", "conversation_id": ev["conversation_id"]})
+        except runtime.ConversationBusyError:
+            for f in _sse_error("上一条消息正在处理中，请稍候再试"):
+                yield f
+            return
         except runtime.ConversationNotFound:
             for f in _sse_error("会话不存在"):
                 yield f

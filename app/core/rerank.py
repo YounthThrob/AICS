@@ -69,7 +69,8 @@ async def rerank(query: str, docs: list[str], top_n: int | None = None) -> list[
     payload = {"model": settings.rerank_model, "query": query, "documents": docs,
                "top_n": top_n or len(docs)}
     resp = await _post(_rerank_url(), payload,
-                       {"Authorization": f"Bearer {settings.rerank_api_key}"}, 60)
+                       {"Authorization": f"Bearer {settings.rerank_api_key}"},
+                       settings.rerank_timeout_seconds)
     resp.raise_for_status()
     results = resp.json()["results"]
     ranked = sorted(((r["index"], float(r["relevance_score"])) for r in results),

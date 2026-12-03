@@ -14,7 +14,11 @@ def _client() -> AsyncOpenAI:
     进程内单例:复用同一 httpx 连接池,避免每次 embed 新建客户端累积连接/fd。"""
     global _CLIENT
     if _CLIENT is None:
-        _CLIENT = AsyncOpenAI(base_url=settings.embed_base_url, api_key=settings.embed_api_key)
+        _CLIENT = AsyncOpenAI(
+            base_url=settings.embed_base_url,
+            api_key=settings.embed_api_key,
+            timeout=settings.embed_timeout_seconds,
+        )
     return _CLIENT
 
 

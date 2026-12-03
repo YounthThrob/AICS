@@ -2,6 +2,7 @@
 # 后端八股网站：xiaolincoding.com
 # Agent网站：xiaolinnote.com
 # 简历模版：jianli.xiaolinnote.com
+import asyncio
 import json
 import logging
 import re
@@ -106,8 +107,15 @@ async def retrieve_policy(state) -> dict:
     queries = await query_understanding.expand_queries(seed)
 
     merged: dict = {}                       # chunk id -> 最高分 hit
-    for q in queries:
-        for h in await retrieval.search_knowledge(q, strategy="hybrid_rerank", bm25_text=q):
+    results = await asyncio.gather(
+        *(retrieval.search_knowledge(q, strategy="hybrid_rerank", bm25_text=q) for q in queries),
+        return_exceptions=True,
+    )
+    for q, res in zip(queries, results):
+        if isinstance(res, Exception):
+            logger.warning("政策扩写检索失败(已跳过) q=%r err=%s", q, type(res).__name__)
+            continue
+        for h in res:
             cur = merged.get(h["id"])
             if cur is None or h["rerank_score"] > cur["rerank_score"]:
                 merged[h["id"]] = h

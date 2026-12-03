@@ -2,11 +2,15 @@
 # 后端八股网站：xiaolincoding.com
 # Agent网站：xiaolinnote.com
 # 简历模版：jianli.xiaolinnote.com
+import asyncio
+import logging
 import re
 
 from app.config import settings
 from app.core import embeddings, rerank
 from app.kb import milvus_client
+
+logger = logging.getLogger(__name__)
 
 _CLAUSE = re.compile(r"[,，;；?？。]")
 _MIN_CLAUSE = 4          # 太短的碎片(「怎么办」)当不了子查询
@@ -69,14 +73,23 @@ async def search_knowledge(
     top_k = top_k or settings.rerank_top_k
     bt = bm25_text or query  # BM25 检索文本;dense 始终用干净的 query
 
-    # 一问多意图:按子句各检索一遍再轮转合并,免得一个意图把名额占满(见 split_clauses)
+    # 一问多意图:按子句并发检索再轮转合并(v2.0 change-04: asyncio.gather 替代串行循环)
     if split and settings.subquery_split:
         clauses = split_clauses(query)
         if len(clauses) >= 2:
-            per = [await search_knowledge(c, strategy=strategy, top_k=top_k,
-                                          category=category, client=client,
-                                          collection=collection, split=False)
-                   for c in clauses]
+            results = await asyncio.gather(
+                *(search_knowledge(c, strategy=strategy, top_k=top_k,
+                                   category=category, client=client,
+                                   collection=collection, split=False)
+                  for c in clauses),
+                return_exceptions=True,
+            )
+            per = []
+            for c, r in zip(clauses, results):
+                if isinstance(r, Exception):
+                    logger.warning("子句检索失败(已跳过) clause=%r err=%s", c, type(r).__name__)
+                    continue
+                per.append(r)
             return _merge_round_robin(per)[:top_k]
 
     if strategy == "bm25":

@@ -4,6 +4,7 @@
 # 简历模版：jianli.xiaolinnote.com
 import logging
 
+import httpx
 from langchain_core.exceptions import OutputParserException
 from langchain_openai import ChatOpenAI
 from pydantic import PrivateAttr
@@ -13,6 +14,18 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _TRUTHY = {"1", "true", "yes", "on"}
+_SHARED_ASYNC_HTTP: httpx.AsyncClient | None = None
+
+
+def _get_async_http() -> httpx.AsyncClient:
+    """进程内共享连接池(v2.0 change-04): 避免每次 get_chat_model 重建 TCP/TLS 连接。"""
+    global _SHARED_ASYNC_HTTP
+    if _SHARED_ASYNC_HTTP is None or _SHARED_ASYNC_HTTP.is_closed:
+        _SHARED_ASYNC_HTTP = httpx.AsyncClient(
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+            timeout=settings.llm_timeout_seconds,
+        )
+    return _SHARED_ASYNC_HTTP
 
 
 def _diff_usage(cur: dict, prev: dict) -> dict:
@@ -97,8 +110,37 @@ def get_chat_model(streaming: bool = False, model: str | None = None,
         stream_usage=True,
         max_tokens=settings.max_output_tokens,   # Y:保险丝,防模型失控输出
         temperature=0.3 if temperature is None else temperature,
+        timeout=settings.llm_timeout_seconds,
+        http_async_client=_get_async_http(),
         **thinking_kw,
     )
+
+
+def get_chat_model_with_fallback(
+    streaming: bool = False,
+    model: str | None = None,
+    temperature: float | None = None,
+    slot: str = "chat",
+    thinking: bool = True,
+):
+    """v2.0 change-04: 若配置了备用模型,自动挂接 with_fallbacks 实现主上游故障降级。"""
+    primary = get_chat_model(
+        streaming=streaming, model=model, temperature=temperature, slot=slot, thinking=thinking,
+    )
+    if not settings.chat_fallback_model:
+        return primary
+    fallback = _CumulativeUsageChatOpenAI(
+        model=settings.chat_fallback_model,
+        base_url=settings.chat_fallback_base_url or settings.chat_base_url,
+        api_key=settings.chat_fallback_api_key or settings.chat_api_key,
+        streaming=streaming,
+        stream_usage=True,
+        max_tokens=settings.max_output_tokens,
+        temperature=0.3 if temperature is None else temperature,
+        timeout=settings.llm_timeout_seconds,
+        http_async_client=_get_async_http(),
+    )
+    return primary.with_fallbacks([fallback])
 
 
 def _thinking_kwargs() -> dict:

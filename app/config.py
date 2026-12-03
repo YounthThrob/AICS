@@ -110,6 +110,21 @@ class Settings(BaseSettings):
     classifier_fastpath_enabled: bool = False
     classifier_url: str = "http://127.0.0.1:8110"
     classifier_fastpath_threshold: float = 0.85
+    # v2.0 扩展性、网关与限流配置(change-04)
+    checkpointer_backend: str = "sqlite"            # sqlite | postgres | redis
+    checkpointer_postgres_dsn: str = ""
+    redis_url: str = ""
+    mcp_cache_ttl_seconds: float = 60.0             # MCP 工具清单 TTL 缓存(秒)
+    mcp_circuit_breaker_threshold: int = 3          # 连续失败次数触发熔断
+    mcp_circuit_breaker_cooldown: float = 60.0      # 熔断冷却时间(秒)
+    llm_timeout_seconds: float = 30.0               # Chat 上游超时
+    embed_timeout_seconds: float = 10.0             # Embedding 上游超时
+    rerank_timeout_seconds: float = 10.0            # Rerank 上游超时
+    chat_fallback_model: str = ""                   # 主模型不可用时自动降级的备用模型
+    chat_fallback_base_url: str = ""
+    chat_fallback_api_key: str = ""
+    rate_limit_enabled: bool = True
+    rate_limit_per_minute: int = 60
 
 
 settings = Settings()

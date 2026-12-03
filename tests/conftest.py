@@ -82,6 +82,12 @@ def _no_langfuse(monkeypatch):
     # v2.0 change-01: 历史单测默认走开发兼容模式;安全专测自行开启 auth_enabled=True
     monkeypatch.setattr("app.config.settings.auth_enabled", False)
     monkeypatch.setattr("app.config.settings.env", "development")
+    # v2.0 change-04: 隔离进程内缓存/限流/会话锁状态
+    from app.core import rate_limit, session_lock
+    from app.tools import mcp_client
+    mcp_client.reset_cache()
+    rate_limit.reset_rate_limits()
+    session_lock.reset_locks()
 
 
 @pytest_asyncio.fixture()

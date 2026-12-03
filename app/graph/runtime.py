@@ -12,6 +12,7 @@ from langgraph.types import Command
 from app.config import settings
 from app.core import budget, guardrails, memory, summarizer
 from app.core.observability import attach_observability
+from app.core.session_lock import ConversationBusyError, acquire_conversation_lock
 from app.db import repository
 from app.graph.build import build_graph
 
@@ -163,19 +164,20 @@ async def settle_layers(cid: int, state: dict | None,
 async def run_turn(user_id, message, conversation_id) -> dict:
     """非流式:落 user 消息 → ainvoke → 返回终态(供 /api/agent、eval)。遇 interrupt 带 orders。"""
     cid, summary, upto, layer1 = await _ensure_conversation(user_id, conversation_id)
-    safe, block_msg = guardrails.check_input_safety(message)
-    if not safe:
-        logger.warning("guardrails 拦截输入 conv=%s user=%s", cid, user_id)
-        return {"conversation_id": cid, "state": {"answer": block_msg, "messages": []}, "interrupt": None}
-    msg_id = await repository.append_message(cid, "user", content=message)
-    # ch09:langfuse_session_id 让同一会话多轮在 Langfuse 界面串成一组(未挂回调时无害)
-    config = {"configurable": {"thread_id": str(cid)},
-              "metadata": {"langfuse_session_id": str(cid)}}
-    final = await get_graph().ainvoke(
-        _graph_input(user_id, message, cid, msg_id, summary, upto, layer1), config)
-    await settle_layers(cid, final, upto, layer1)  # 层1 超预算就降级一批(纯计算)
-    await summarizer.maybe_schedule_summary(cid)   # ch07 轮后触发检查(后台跑,不阻塞返回)
-    return {"conversation_id": cid, "state": final, "interrupt": _interrupt_payload(final)}
+    async with acquire_conversation_lock(cid):
+        safe, block_msg = guardrails.check_input_safety(message)
+        if not safe:
+            logger.warning("guardrails 拦截输入 conv=%s user=%s", cid, user_id)
+            return {"conversation_id": cid, "state": {"answer": block_msg, "messages": []}, "interrupt": None}
+        msg_id = await repository.append_message(cid, "user", content=message)
+        # ch09:langfuse_session_id 让同一会话多轮在 Langfuse 界面串成一组(未挂回调时无害)
+        config = {"configurable": {"thread_id": str(cid)},
+                  "metadata": {"langfuse_session_id": str(cid)}}
+        final = await get_graph().ainvoke(
+            _graph_input(user_id, message, cid, msg_id, summary, upto, layer1), config)
+        await settle_layers(cid, final, upto, layer1)  # 层1 超预算就降级一批(纯计算)
+        await summarizer.maybe_schedule_summary(cid)   # ch07 轮后触发检查(后台跑,不阻塞返回)
+        return {"conversation_id": cid, "state": final, "interrupt": _interrupt_payload(final)}
 
 
 async def resume_turn(conversation_id: int, resume_value, user_id: str | None = None) -> dict:
@@ -183,12 +185,13 @@ async def resume_turn(conversation_id: int, resume_value, user_id: str | None = 
     conv = await repository.get_conversation(conversation_id)
     if conv is None or (user_id is not None and conv.user_id != user_id):
         raise ConversationNotFound(conversation_id)
-    config = {"configurable": {"thread_id": str(conversation_id)},
-              "metadata": {"langfuse_session_id": str(conversation_id)}}
-    final = await get_graph().ainvoke(Command(resume=resume_value), config)
-    await summarizer.maybe_schedule_summary(conversation_id)
-    return {"conversation_id": conversation_id, "state": final,
-            "interrupt": _interrupt_payload(final)}
+    async with acquire_conversation_lock(conversation_id):
+        config = {"configurable": {"thread_id": str(conversation_id)},
+                  "metadata": {"langfuse_session_id": str(conversation_id)}}
+        final = await get_graph().ainvoke(Command(resume=resume_value), config)
+        await summarizer.maybe_schedule_summary(conversation_id)
+        return {"conversation_id": conversation_id, "state": final,
+                "interrupt": _interrupt_payload(final)}
 
 
 async def _stream_events(cid: int, stream_source) -> AsyncIterator[dict]:
@@ -243,18 +246,19 @@ async def _stream_events(cid: int, stream_source) -> AsyncIterator[dict]:
 async def stream_turn(user_id, message, conversation_id) -> AsyncIterator[dict]:
     """流式:落 user 消息 → astream 多模式 → 事件 dict(供 /api/chat 转 SSE)。"""
     cid, summary, upto, layer1 = await _ensure_conversation(user_id, conversation_id)
-    safe, block_msg = guardrails.check_input_safety(message)
-    if not safe:
-        logger.warning("guardrails 拦截流式输入 conv=%s user=%s", cid, user_id)
-        yield {"type": "delta", "text": block_msg or "请求被安全护栏拦截"}
-        yield {"type": "done", "conversation_id": cid}
-        return
-    msg_id = await repository.append_message(cid, "user", content=message)
-    async for ev in _stream_events(
-            cid, _graph_input(user_id, message, cid, msg_id, summary, upto, layer1)):
-        yield ev
-    await settle_layers(cid, None, upto, layer1)   # 流式拿不到终态,内部自取
-    await summarizer.maybe_schedule_summary(cid)   # ch07 流吐完再触发(后台跑,不阻塞)
+    async with acquire_conversation_lock(cid):
+        safe, block_msg = guardrails.check_input_safety(message)
+        if not safe:
+            logger.warning("guardrails 拦截流式输入 conv=%s user=%s", cid, user_id)
+            yield {"type": "delta", "text": block_msg or "请求被安全护栏拦截"}
+            yield {"type": "done", "conversation_id": cid}
+            return
+        msg_id = await repository.append_message(cid, "user", content=message)
+        async for ev in _stream_events(
+                cid, _graph_input(user_id, message, cid, msg_id, summary, upto, layer1)):
+            yield ev
+        await settle_layers(cid, None, upto, layer1)   # 流式拿不到终态,内部自取
+        await summarizer.maybe_schedule_summary(cid)   # ch07 流吐完再触发(后台跑,不阻塞)
 
 
 async def stream_resume(conversation_id: int, resume_value, user_id: str | None = None) -> AsyncIterator[dict]:
@@ -262,6 +266,7 @@ async def stream_resume(conversation_id: int, resume_value, user_id: str | None 
     conv = await repository.get_conversation(conversation_id)
     if conv is None or (user_id is not None and conv.user_id != user_id):
         raise ConversationNotFound(conversation_id)
-    async for ev in _stream_events(conversation_id, Command(resume=resume_value)):
-        yield ev
-    await summarizer.maybe_schedule_summary(conversation_id)
+    async with acquire_conversation_lock(conversation_id):
+        async for ev in _stream_events(conversation_id, Command(resume=resume_value)):
+            yield ev
+        await summarizer.maybe_schedule_summary(conversation_id)

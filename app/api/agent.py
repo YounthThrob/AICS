@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.auth import AuthUser, require_roles, resolve_user_id
+from app.core.rate_limit import check_rate_limit
 from app.graph import runtime
 from app.graph.nodes import resolve_answer
 from app.schemas.agent import AgentRequest, AgentResponse, ToolCallView, ToolResultView
@@ -37,8 +38,11 @@ async def run_agent(
     user: AuthUser = Depends(require_roles("customer", "admin")),
 ) -> AgentResponse:
     effective_user_id = resolve_user_id(user, req.user_id)
+    check_rate_limit(effective_user_id)
     try:
         out = await runtime.run_turn(effective_user_id, req.message, req.conversation_id)
+    except runtime.ConversationBusyError:
+        raise HTTPException(status_code=409, detail="上一条消息正在处理中，请稍候再试")
     except runtime.ConversationNotFound:
         raise HTTPException(status_code=404, detail="会话不存在")
     except SQLAlchemyError:
