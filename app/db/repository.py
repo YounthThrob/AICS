@@ -535,6 +535,18 @@ async def get_review_detail(review_id: int) -> tuple[ReviewQueue, list[LowConfid
         return item, raws
 
 
+async def reopen_review_item(review_id: int) -> bool:
+    """v2.0 change-06: 高频已驳回缺口重新打开为「待审」。"""
+    async with db.async_session() as s:
+        res = await s.execute(
+            update(ReviewQueue)
+            .where(ReviewQueue.id == review_id, ReviewQueue.review_status == "驳回")
+            .values(review_status="待审")
+        )
+        await s.commit()
+        return (res.rowcount or 0) > 0
+
+
 async def update_review_status(review_id: int, status: str, approved_answer: str | None = None) -> bool:
     """仅「待审」可流转(通过/驳回都是终态);返回是否真的更新了。"""
     async with db.async_session() as s:

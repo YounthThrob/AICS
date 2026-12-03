@@ -7,10 +7,16 @@ from typing import Literal
 from pydantic import BaseModel
 
 
+FeedbackReasonType = Literal[
+    "missing_knowledge", "bad_answer", "policy_dissatisfied", "tool_error", "other"
+]
+
+
 class FeedbackRequest(BaseModel):
     conversation_id: int
     rating: Literal["up", "down"]
     question: str          # 被评价那轮的用户原话(前端从气泡上带上来)
+    reason_type: FeedbackReasonType | None = None  # v2.0 change-06: 点踩归因(空值兼容旧前端)
 
 
 class FeedbackResponse(BaseModel):

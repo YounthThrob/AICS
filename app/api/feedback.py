@@ -21,6 +21,9 @@ def _same_question(a: str, b: str) -> bool:
     return "".join(a.split()) == "".join(b.split())
 
 
+_KNOWLEDGE_POOL_REASONS = {None, "missing_knowledge", "bad_answer"}
+
+
 @router.post("/api/feedback", response_model=FeedbackResponse)
 async def submit_feedback(
     req: FeedbackRequest,
@@ -32,6 +35,12 @@ async def submit_feedback(
             raise HTTPException(status_code=404, detail="会话不存在")
     if req.rating == "up":
         logger.info("feedback up conv=%s q=%r(只记日志,不落库)", req.conversation_id, req.question[:40])
+        return FeedbackResponse(pooled=False)
+
+    # v2.0 change-06: 非知识类归因(如对平台政策不满/工具异常)不污染知识缺口池
+    if req.reason_type not in _KNOWLEDGE_POOL_REASONS:
+        logger.info("feedback down 非知识归因(%s) conv=%s q=%r(记体验指标,不进知识缺口池)",
+                    req.reason_type, req.conversation_id, req.question[:40])
         return FeedbackResponse(pooled=False)
 
     snapshot = None

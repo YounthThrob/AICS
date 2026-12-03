@@ -66,9 +66,10 @@ async def approve(review_id: int, req: ApproveRequest) -> dict:
     if item.review_status != "待审":
         raise HTTPException(status_code=409, detail=f"当前状态为「{item.review_status}」,不可再审")
 
+    cat = (req.category or "").strip() or "飞轮沉淀"
     chunk = Chunk(
-        category="飞轮沉淀", questions=item.normalized_question, answer=req.approved_answer,
-        section_path=f"飞轮沉淀 / {item.normalized_question}", content_type="faq",
+        category=cat, questions=item.normalized_question, answer=req.approved_answer,
+        section_path=f"{cat} / {item.normalized_question}", content_type="faq",
         is_key_clause=is_key(item.normalized_question, req.approved_answer),
     )
     chunk_ids: list[int] = []

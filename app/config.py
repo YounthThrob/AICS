@@ -125,6 +125,8 @@ class Settings(BaseSettings):
     chat_fallback_api_key: str = ""
     rate_limit_enabled: bool = True
     rate_limit_per_minute: int = 60
+    # v2.0 数据飞轮(change-06): 已驳回缺口高频重开阈值
+    flywheel_reopen_threshold: int = 10
 
 
 settings = Settings()

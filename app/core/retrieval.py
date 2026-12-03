@@ -5,12 +5,30 @@
 import asyncio
 import logging
 import re
+import time
 
 from app.config import settings
 from app.core import embeddings, rerank
 from app.kb import milvus_client
 
 logger = logging.getLogger(__name__)
+
+
+def filter_active_chunks(hits: list[dict], *, now_ts: int | None = None) -> list[dict]:
+    """v2.0 change-06: 过滤已下架(is_active=False)或已过期/未生效(effective_from/effective_to)的知识块。"""
+    now = int(time.time()) if now_ts is None else now_ts
+    active: list[dict] = []
+    for h in hits:
+        if h.get("is_active") is False:
+            continue
+        eff_from = int(h.get("effective_from") or 0)
+        eff_to = int(h.get("effective_to") or 0)
+        if eff_from > 0 and now < eff_from:
+            continue
+        if eff_to > 0 and now > eff_to:
+            continue
+        active.append(h)
+    return active
 
 _CLAUSE = re.compile(r"[,，;；?？。]")
 _MIN_CLAUSE = 4          # 太短的碎片(「怎么办」)当不了子查询
@@ -122,6 +140,7 @@ async def search_knowledge(
         return hits[:top_k]
 
     # hybrid_rerank:对召回结果精排(rerank 走上游 async,不进 Milvus 线程)
+    hits = filter_active_chunks(hits)
     docs = [f"{h['question']} {h['answer']}" for h in hits]
     ranked = await rerank.rerank(query, docs, top_n=top_k)
     out = []
