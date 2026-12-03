@@ -222,11 +222,12 @@ EXPAND_QUERIES_PROMPT = ChatPromptTemplate.from_messages(
 
 REFUND_JUDGE_HINT = (
     "\n\n## 退款判定任务(仅本轮)\n"
-    "下面给出该订单数据与检索到的退换货政策证据。请只判断这一单能不能退款:\n"
-    "- 能退:调用 submit_refund 工具(传该订单号),并用一句话告诉用户这一单可以退、简述依据;\n"
-    "- 不能退:不要调用任何工具,说清不能退的原因,并告知可联系人工客服进一步确认。\n"
-    "依据政策证据判断,不要臆造条款;时效/金额表述以平台售后规则为准。\n"
-    "## 订单数据\n"
+    "下面给出该订单数据、系统规则引擎的确定性退款资格结论(refund_eligibility)与退换货政策证据。\n"
+    "你必须严格遵守 refund_eligibility 的结论,严禁推翻系统规则:\n"
+    "- 若 refund_eligibility.eligible 为 true:调用 submit_refund 工具(传该订单号),并用一句话告诉用户这一单可以退、简述依据;\n"
+    "- 若 refund_eligibility.eligible 为 false:不要调用 submit_refund,按 reason_text 和政策证据清楚说明不能退的原因,并引导联系人工客服。\n"
+    "时效/金额表述以平台售后规则为准。\n"
+    "## 订单数据与规则结论\n"
 )
 
 # fallback_script 出口按意图分文案(README L200,224):闲聊把话题引回产品;其他请用户说具体些

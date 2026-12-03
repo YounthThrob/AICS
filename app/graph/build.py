@@ -18,6 +18,7 @@ def _builder() -> StateGraph:
     b.add_node("confidence_check", nodes.confidence_check)  # 实体节点(trace 门控);判断在其后条件边
     b.add_node("main_agent", nodes.main_agent)
     b.add_node("agent_tools", nodes.agent_tools)
+    b.add_node("agent_limit_fallback", nodes.agent_limit_fallback)
     b.add_node("complaint_reply", nodes.complaint_reply)
     b.add_node("script_reply", nodes.script_reply)
     b.add_node("fallback_reply", nodes.fallback_reply)
@@ -47,9 +48,11 @@ def _builder() -> StateGraph:
     # 主力 Agent ReAct 环
     b.add_conditional_edges("main_agent", should_continue, {
         "continue": "agent_tools",
+        "limit_reached": "agent_limit_fallback",
         "stop": "log",
     })
     b.add_edge("agent_tools", "main_agent")
+    b.add_edge("agent_limit_fallback", "log")
     # 确定性出口 → 日志 → END
     b.add_edge("complaint_reply", "log")
     b.add_edge("script_reply", "log")

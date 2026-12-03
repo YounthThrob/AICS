@@ -13,7 +13,7 @@ from app.config import settings
 from app.core import coref
 from app.core import intent as intent_mod
 from app.core import memory
-from app.core import query_understanding, retrieval, selfcheck
+from app.core import query_understanding, refund_rules, retrieval, selfcheck
 from app.core.confidence import compute_evidence_confidence, snapshot_from_hits
 from app.core.llm import get_chat_model
 from app.core.observability import tag_intent
@@ -56,31 +56,44 @@ def _history_text(state, max_turns: int = 6) -> str:
     return f"{head}\n{body}".strip() if head else body
 
 
-# 4+ 位连续数字视作订单号;用 lookaround 而非 \b——CJK 与数字同属 \w,\b 在「订单1001」处不成立
-_ORDER_RE = re.compile(r"(?<!\d)(\d{4,})(?!\d)")
+# 4+ 位连续数字或 MH 前缀单号;结合用户订单集合精准匹配,并排除年份(如 2026款/2026年)误抓
+_ORDER_RE = re.compile(r"(?:MH\d{4,}|(?<!\d)\d{4,}(?!\d))")
+_YEAR_SUFFIX_RE = re.compile(r"(?<!\d)(20[2-3]\d)\s*[年款]")
 
 
-def _extract_order_id(text: str) -> str | None:
-    m = _ORDER_RE.search(text or "")
-    return m.group(1) if m else None
+def _extract_order_id(text: str, user_orders: list[dict] | None = None) -> str | None:
+    if not text:
+        return None
+    candidates = _ORDER_RE.findall(text)
+    if not candidates:
+        return None
+    if user_orders:
+        owned = {str(o.get("order_id", "")) for o in user_orders}
+        for c in candidates:
+            if c in owned:
+                return c
+    years = set(_YEAR_SUFFIX_RE.findall(text))
+    for c in candidates:
+        if c not in years:
+            return c
+    return candidates[0]
 
 
 async def fetch_order(state) -> dict:
     """退款子流程第一步:抽订单号;缺了、或者报的不是自己的单,都 interrupt 弹订单选择器
-    等前端点选(resume 回填);拿到后 order_snapshot 取订单数据。
-    interrupt 之前只做只读(resume 时本节点从头重跑)。
-
-    归属校验放在这里而不是只放在工具里:退款子流程是确定性节点,不经 agent_tools,
-    工具那道校验够不着。用户随口报的号、resume 端点回传的号,都得过同一道判断。"""
+    等前端点选(resume 回填);拿到后 order_snapshot 取订单数据并执行确定性退款资格校验。
+    interrupt 之前只做只读(resume 时本节点从头重跑)。"""
     uid = state.get("user_id", "")
+    orders = business.list_user_orders(uid)
     oid = state.get("order_id") or _extract_order_id(
-        state.get("resolved_query") or _user_text(state))
+        state.get("resolved_query") or _user_text(state), user_orders=orders)
     while not business.owns_order(uid, str(oid or "")):
-        orders = business.list_user_orders(uid)                        # 只读,可安全重跑
         oid = interrupt({"type": "select_order", "orders": orders})    # resume 回填订单号
     data = business.order_snapshot(oid)
-    return {"order_id": oid, "order_data": data,
-            "trace": {"fetch_order": {"order_id": oid}}}
+    elig = refund_rules.check_refund_eligibility(uid, oid, order_data=data, skip_ownership=True)
+    return {"order_id": oid, "order_data": data, "refund_eligibility": elig.model_dump(),
+            "trace": {"fetch_order": {"order_id": oid, "eligible": elig.eligible,
+                                      "reason_code": elig.reason_code}}}
 
 
 async def retrieve_policy(state) -> dict:
@@ -247,7 +260,11 @@ def _turn_context(state) -> str:
     if state.get("evidence"):
         parts.append(_KNOWLEDGE_EVIDENCE_HINT + state["evidence"])
     if state.get("route") == "refund_flow":
-        parts.append(REFUND_JUDGE_HINT + json.dumps(state.get("order_data", {}), ensure_ascii=False))
+        payload = {
+            "order_data": state.get("order_data", {}),
+            "refund_eligibility": state.get("refund_eligibility", {}),
+        }
+        parts.append(REFUND_JUDGE_HINT + json.dumps(payload, ensure_ascii=False))
     return "".join(parts)     # 三段文本逐字沿用原来的常量,一个字都不改:这次只挪位置,
                               # 措辞一起动的话出了问题分不清是缓存改动还是提示词改动
 
@@ -360,17 +377,25 @@ async def agent_tools(state) -> dict:
     not_owned = False        # 这一轮有没有人报了不属于自己的订单号
     for tc in last.tool_calls:
         if tc["name"] == "submit_refund":
-            # submit_refund 在这里就被拦成前端表单、不进执行引擎,所以工具内那道归属校验
-            # 对它不生效,得在拦截之前判一次。不然退款入口就成了绕过校验的后门。
-            if not business.owns_order(uid, str(tc["args"].get("order_id") or "")):
+            # submit_refund 在这里就被拦成前端表单、不进执行引擎,所以归属校验与
+            # 确定性退款规则校验都在拦截前强制执行,禁止模型绕过规则弹表单。
+            oid = str(tc["args"].get("order_id") or "")
+            if not business.owns_order(uid, oid):
                 not_owned = True
                 tool_msgs.append(ToolMessage(
                     content="没有找到这位用户的这笔订单,本次不发起退款。请如实告知没查到,"
                             "并让用户从下面列出的订单里选一笔,不要再调用任何工具。",
                     tool_call_id=tc["id"], name="submit_refund", status="error"))
                 continue
+            elig = refund_rules.check_refund_eligibility(uid, oid, skip_ownership=True)
+            if not elig.eligible:
+                tool_msgs.append(ToolMessage(
+                    content=f"系统退款规则校验未通过({elig.reason_code}): {elig.reason_text}。"
+                            "本次不弹出退款表单,请向用户清楚说明原因,不要再调用任何工具。",
+                    tool_call_id=tc["id"], name="submit_refund", status="error"))
+                continue
             actions.append({"type": "refund_form",
-                            "draft": {"order_id": tc["args"].get("order_id", ""),
+                            "draft": {"order_id": oid,
                                       "reason": tc["args"].get("reason")}})
             tool_msgs.append(ToolMessage(
                 content="已把『提交退款工单』选项交给用户确认。请用一句话说明这一单可以退款并停止,不要再调用任何工具。",
@@ -405,6 +430,36 @@ async def agent_tools(state) -> dict:
     if actions:
         out["suggested_actions"] = actions
     return out
+
+
+LIMIT_FALLBACK_REPLY = (
+    "抱歉，这个问题涉及的步骤较多，暂时未能一次查完。您可以简化问题后再试，或点击下方按钮转接人工客服为您跟进。"
+)
+
+
+async def agent_limit_fallback(state) -> dict:
+    """ReAct 步数触顶安全收口节点(v2.0 change-02):
+    为末尾未执行的 tool_calls 补齐配对 ToolMessage,再追加确定性兜底 AIMessage,
+    避免 Checkpointer 遗留孤立 tool_calls 导致后续轮次触发 OpenAI 协议 400 错误。"""
+    last = state["messages"][-1] if state.get("messages") else None
+    new_msgs = []
+    if isinstance(last, AIMessage) and last.tool_calls:
+        for tc in last.tool_calls:
+            new_msgs.append(ToolMessage(
+                content="已达到单轮最大工具调用步数上限，未执行该调用。",
+                tool_call_id=tc["id"],
+                name=tc.get("name") or "unknown",
+                status="error",
+            ))
+    new_msgs.append(AIMessage(content=LIMIT_FALLBACK_REPLY))
+    actions = list(state.get("suggested_actions", []))
+    actions.append({"type": "transfer_human"})
+    return {
+        "messages": new_msgs,
+        "answer": LIMIT_FALLBACK_REPLY,
+        "suggested_actions": actions,
+        "trace": {"agent_limit_fallback": True},
+    }
 
 
 def resolve_answer(state) -> str:

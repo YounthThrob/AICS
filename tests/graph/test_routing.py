@@ -56,7 +56,7 @@ def test_should_continue_continues_on_tool_calls():
 def test_should_continue_stops_on_step_cap():
     ai = AIMessage("", tool_calls=[{"name": "query_order", "args": {}, "id": "1"}])
     state = {"messages": [ai], "steps": settings.max_agent_steps, "tokens_used": 0}
-    assert should_continue(state) == "stop"
+    assert should_continue(state) == "limit_reached"
 
 
 def test_token_花销不再当停止条件():

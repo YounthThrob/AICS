@@ -31,6 +31,7 @@ class ConversationState(TypedDict, total=False):
     intent_confidence: float  # 意图 JSON 的 confidence(0-1)
     order_id: str          # refund_flow:抽到/点选回填的订单号
     order_data: dict       # refund_flow:query_order 查到的订单数据
+    refund_eligibility: dict  # v2.0 change-02: 确定性退款资格校验结果
     route: str             # knowledge | business | complaint | chitchat
     evidence: str          # 知识路编号证据文本
     citations: list        # 引用 chunk(前端可点)

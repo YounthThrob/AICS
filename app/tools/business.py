@@ -11,13 +11,22 @@ import random
 def order_snapshot(order_id: str) -> dict:
     """订单快照(纯函数,随机种子固定 → 同 order_id 稳定)。query_order 工具与 fetch_order 节点同源。"""
     rng = random.Random(f"order:{order_id}")
+    status = rng.choice(["待付款", "已付款", "已发货", "已签收"])
+    amount = rng.randint(50, 2000)
+    created_day = rng.randint(1, 12)
+    product = rng.choice(["智能猫砂盆", "猫粮 5kg", "猫爬架", "自动饮水机"])
+    tracking_no = f"SF{rng.randint(10**11, 10**12 - 1)}"
     return {
         "order_id": order_id,
-        "status": rng.choice(["待付款", "已付款", "已发货", "已签收"]),
-        "amount": rng.randint(50, 2000),
-        "created_at": f"2026-07-{rng.randint(1, 12):02d} 10:00",
-        "product": rng.choice(["智能猫砂盆", "猫粮 5kg", "猫爬架", "自动饮水机"]),
-        "tracking_no": f"SF{rng.randint(10**11, 10**12 - 1)}",
+        "status": status,
+        "amount": amount,
+        "created_at": f"2026-07-{created_day:02d} 10:00",
+        "product": product,
+        "tracking_no": tracking_no,
+        # v2.0 change-02: 供确定性退款规则引擎校验的扩展字段(不影响原有随机序列)
+        "signed_at": f"2026-07-{created_day + 3:02d} 15:00" if status == "已签收" else None,
+        "returnable": True,
+        "refund_status": "NONE",
     }
 
 

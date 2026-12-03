@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core import refund_rules
 from app.core.auth import AuthUser, require_roles
 from app.core.idempotency import make_key, store as idem_store
 from app.db import repository
@@ -71,10 +72,14 @@ async def create_refund_action(
     user: AuthUser = Depends(require_roles("customer", "admin")),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> CreateRefundResponse:
-    """退款表单提交:校验会话与订单归属 + 幂等防重放后落库。"""
+    """退款表单提交:校验会话与订单归属 + 确定性退款规则校验 + 幂等防重放后落库。"""
     await _verify_conv_owner(req.conversation_id, user)
-    if not user.is_dev_fallback and not business.owns_order(user.user_id, req.order_id):
-        raise HTTPException(status_code=403, detail="无权对该订单发起退款")
+    if not user.is_dev_fallback:
+        if not business.owns_order(user.user_id, req.order_id):
+            raise HTTPException(status_code=403, detail="无权对该订单发起退款")
+        elig = refund_rules.check_refund_eligibility(user.user_id, req.order_id, skip_ownership=True)
+        if not elig.eligible:
+            raise HTTPException(status_code=400, detail=elig.reason_text)
     if idempotency_key:
         ikey = make_key(user.user_id, "create-refund", idempotency_key)
         cached = await idem_store.get(ikey)
@@ -101,11 +106,15 @@ async def resume_action(
     if req.order_id is None and req.confirmed is None:
         raise HTTPException(status_code=400, detail="order_id 与 confirmed 至少传一个")
     resume_value = req.order_id if req.order_id is not None else {"confirmed": bool(req.confirmed)}
-    owner_id = None if user.is_dev_fallback else user.user_id
 
     async def event_stream() -> AsyncIterator[str]:
         try:
-            async for ev in runtime.stream_resume(req.conversation_id, resume_value, user_id=owner_id):
+            stream_it = (
+                runtime.stream_resume(req.conversation_id, resume_value)
+                if user.is_dev_fallback
+                else runtime.stream_resume(req.conversation_id, resume_value, user_id=user.user_id)
+            )
+            async for ev in stream_it:
                 if ev["type"] == "tool":
                     yield _sse({"event": "tool", "name": ev["name"]})
                 elif ev["type"] == "delta":
