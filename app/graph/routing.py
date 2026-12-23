@@ -26,22 +26,25 @@ _BUSINESS_INTENTS = {"物流", "订单", "人工", "保修维修", "退货进度
 
 
 def route_by_intent(state) -> str:
-    """按单意图或多标签意图分流(v2.0 change-03):
+    """按单意图或多标签意图分流(v2.0 change-03 + change-16 收敛):
     - 仅纯闲聊/纯其他 → fallback_script
     - 仅纯投诉(不含具体业务诉求) → escalate
-    - 复合意图(含业务+知识 / 投诉+业务 / 退款+其他) → hybrid_prefetch
+    - 全部非投诉标签均属业务工具类 → business(不空走 hybrid_prefetch)
+    - 含退款申请且不含商品咨询 → refund_flow(禁止绕过确定性退款规则状态机)
+    - 真正跨知识+业务的复合意图 → hybrid_prefetch
     - 其余单一意图按 INTENT_TO_ROUTE 分流。"""
     intents = state.get("intents") or []
     if len(intents) >= 2:
         non_complaint = [i for i in intents if i != "投诉"]
-        # 投诉 + 单一/多项业务诉求 → 走混合预取(先安抚再办事),绝不直接被纯投诉模板截断
-        if non_complaint:
-            if len(non_complaint) == 1 and non_complaint[0] == "商品咨询":
-                return "knowledge"
-            if len(non_complaint) == 1 and non_complaint[0] in _BUSINESS_INTENTS:
-                return "business"
-            return "hybrid_prefetch"
-        return "escalate"
+        if not non_complaint:
+            return "escalate"
+        if len(non_complaint) == 1 and non_complaint[0] == "商品咨询":
+            return "knowledge"
+        if all(i in _BUSINESS_INTENTS for i in non_complaint):
+            return "business"
+        if any(i in ("退款申请", "退款退货") for i in non_complaint) and "商品咨询" not in non_complaint:
+            return "refund_flow"
+        return "hybrid_prefetch"
     primary = intents[0] if intents else state.get("intent", "")
     return INTENT_TO_ROUTE.get(primary, "business")
 

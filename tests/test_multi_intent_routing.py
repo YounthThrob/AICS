@@ -26,6 +26,13 @@ def test_multi_intent_and_emotion_routing():
     assert route_by_intent({"intents": ["退货进度"], "intent": "退货进度"}) == "business"
     # 明确退款申请 → refund_flow
     assert route_by_intent({"intents": ["退款申请"], "intent": "退款申请"}) == "refund_flow"
+    # change-16 收敛：纯业务多标签直走 business，订单+退款申请强制走 refund_flow
+    assert route_by_intent({"intents": ["订单", "物流"], "intent": "物流"}) == "business"
+    assert route_by_intent({"intents": ["订单", "保修维修"], "intent": "保修维修"}) == "business"
+    assert route_by_intent({"intents": ["订单", "人工"], "intent": "人工"}) == "business"
+    assert route_by_intent({"intents": ["订单", "退款申请"], "intent": "退款申请"}) == "refund_flow"
+    # 真正跨知识+业务 → 保持 hybrid_prefetch
+    assert route_by_intent({"intents": ["订单", "商品咨询"], "intent": "订单"}) == "hybrid_prefetch"
 
 
 def test_turn_context_injects_empathy_when_high_emotion():
