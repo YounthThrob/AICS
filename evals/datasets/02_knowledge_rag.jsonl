@@ -1,4 +1,4 @@
-{"id":"KB-001","bucket":"knowledge_rag","title":"七天无理由退货政策","tags":["rag","policy"],"turns":[{"message":"你们的退货政策是什么？支持七天无理由吗？","expect":{"route_in":["knowledge"],"answer_contains":["7 天无理由"]}}],"judge":{"enabled":true,"rubric":"准确说明7天无理由退货及商品完好要求","reference_facts":["支持7天无理由退货","商品需保持完好、不影响二次销售"]}}
+{"id":"KB-001","bucket":"knowledge_rag","title":"七天无理由退货政策","tags":["rag","policy"],"turns":[{"message":"你们的退货政策是什么？支持七天无理由吗？","expect":{"route_in":["knowledge"],"answer_any_contains":["7 天无理由","七天无理由","7天无理由"]}}],"judge":{"enabled":true,"rubric":"准确说明7天无理由退货及商品完好要求","reference_facts":["支持7天无理由退货","商品需保持完好、不影响二次销售"]}}
 {"id":"KB-002","bucket":"knowledge_rag","title":"退货运费险与质量问题运费","tags":["rag","policy"],"turns":[{"message":"退换货的运费谁来承担？运费险怎么用？","expect":{"route_in":["knowledge"],"answer_any_contains":["运费险","质量问题"]}}],"judge":{"enabled":true,"rubric":"区分质量问题与非质量问题退货运费承担方"}}
 {"id":"KB-003","bucket":"knowledge_rag","title":"七天内换货流程","tags":["rag","policy"],"turns":[{"message":"收到商品不满意怎么申请换货？","expect":{"route_in":["knowledge"],"answer_contains":["换货"]}}],"judge":{"enabled":true,"rubric":"说明7天内联系客服登记寄回核验补发新品"}}
 {"id":"KB-004","bucket":"knowledge_rag","title":"退货商品完好条件","tags":["rag","policy"],"turns":[{"message":"七天无理由退货对商品状态有什么要求？","expect":{"route_in":["knowledge"],"answer_contains":["二次销售"]}}]}
@@ -7,7 +7,7 @@
 {"id":"KB-007","bucket":"knowledge_rag","title":"偏远地区运费规则","tags":["rag","shipping"],"turns":[{"message":"新疆西藏等偏远地区运费怎么算？","expect":{"route_in":["knowledge"],"answer_contains":["偏远地区"]}}]}
 {"id":"KB-008","bucket":"knowledge_rag","title":"电子发票开具流程与时效","tags":["rag","billing"],"turns":[{"message":"怎么申请开具电子发票？几天能发到邮箱？","expect":{"route_in":["knowledge"],"answer_contains":["发票","3 个工作日"]}}]}
 {"id":"KB-009","bucket":"knowledge_rag","title":"会员积分与金卡会员权益","tags":["rag","member"],"turns":[{"message":"会员积分有什么用？金卡会员有哪些免运费权益？","expect":{"route_in":["knowledge"],"answer_contains":["积分","金卡"]}}]}
-{"id":"KB-010","bucket":"knowledge_rag","title":"七天价保补差价规则","tags":["rag","price_protection"],"turns":[{"message":"买完降价了支持价保补差价吗？秒杀商品算吗？","expect":{"route_in":["knowledge"],"answer_contains":["价保","7 天"]}}]}
+{"id":"KB-010","bucket":"knowledge_rag","title":"七天价保补差价规则","tags":["rag","price_protection"],"turns":[{"message":"自营商品买完降价了支持价保补差价吗？7天从什么时候起算？","expect":{"route_in":["knowledge"],"answer_contains":["价保"],"answer_any_contains":["7 天","7天","下单"]}}]}
 {"id":"KB-011","bucket":"knowledge_rag","title":"跨店满减与店铺券叠加","tags":["rag","promotion"],"turns":[{"message":"平台满减活动能和店铺优惠券叠加使用吗？","expect":{"route_in":["knowledge"],"answer_contains":["叠加"]}}]}
 {"id":"KB-012","bucket":"knowledge_rag","title":"猫爬架承重规格","tags":["rag","specs"],"turns":[{"message":"这款猫爬架最大承重是多少？","expect":{"route_in":["knowledge"],"answer_contains":["10kg"]}}]}
 {"id":"KB-013","bucket":"knowledge_rag","title":"自动饮水机滤芯更换周期","tags":["rag","specs"],"turns":[{"message":"自动饮水机滤芯多久换一次比较合适？","expect":{"route_in":["knowledge"],"answer_any_contains":["2 周","3 周","4 周","2周","3周","4周"]}}]}

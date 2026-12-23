@@ -37,13 +37,14 @@ def compute_evidence_confidence(hits: list[dict]) -> EvidenceConfidence:
     if not hits:
         return EvidenceConfidence(0.0, {"top1_score": 0.0, "valid_count": 0,
                                         "margin": 0.0, "key_clause_hit": False})
-    scores = [float(h.get("rerank_score", 0.0)) for h in hits]
+    ordered = sorted(hits, key=lambda h: float(h.get("rerank_score", 0.0)), reverse=True)
+    scores = [float(h.get("rerank_score", 0.0)) for h in ordered]
     top1 = scores[0]
-    margin = top1 - scores[1] if len(scores) > 1 else top1
+    margin = max(0.0, top1 - scores[1]) if len(scores) > 1 else top1
     valid_count = sum(1 for s in scores if s >= VALID_SCORE_FLOOR)
     key_hit = any(
         any(t in f"{h.get('question', '')}{h.get('answer', '')}" for t in KEY_TERMS)
-        for h in hits[:3]
+        for h in ordered[:3]
     )
     score = (W_TOP1 * _clip01(top1)
              + W_VALID * min(valid_count, VALID_COUNT_CAP) / VALID_COUNT_CAP

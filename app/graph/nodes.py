@@ -280,9 +280,11 @@ async def retrieve_knowledge(state) -> dict:
         query = u["standard"]
         expanded = u["expanded"]
     bm25_text = query + (" " + " ".join(expanded) if expanded else "")
+    # 超短句（如「包邮吗」）补入前 2 个扩展词参与向量与精排，避免信息量不足导致低分误拒答
+    search_query = f"{query} {' '.join(expanded[:2])}".strip() if (len(query.strip()) <= 6 and expanded) else query
 
     hits = await retrieval.search_knowledge(
-        query, strategy="hybrid_rerank", bm25_text=bm25_text)
+        search_query, strategy="hybrid_rerank", bm25_text=bm25_text)
     conf = compute_evidence_confidence(hits)
     base = {"evidence_confidence": conf.score,
             "retrieved_snapshot": snapshot_from_hits(hits)}

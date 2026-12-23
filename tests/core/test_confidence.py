@@ -62,3 +62,12 @@ def test_snapshot_from_hits_top3_shape():
 
 def test_snapshot_empty_hits():
     assert snapshot_from_hits([]) == []
+
+
+def test_unsorted_hits_sorted_before_scoring():
+    """change-17 回归:乱序 hits(低分在前高分在后)不得产生负 margin 或误判低置信。"""
+    hits = [_hit(0.16, q="低分干扰", a="无关"), _hit(0.98, q="满减优惠券", a="满减活动自动叠加")]
+    r = compute_evidence_confidence(hits)
+    assert r.signals["top1_score"] == pytest.approx(0.98)
+    assert r.signals["margin"] == pytest.approx(0.82)
+    assert r.score > 0.7
