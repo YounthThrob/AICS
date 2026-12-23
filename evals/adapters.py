@@ -48,7 +48,8 @@ _CHITCHAT_KEYWORDS = (
 )
 
 _COMPLAINT_KEYWORDS = ("投诉", "太差了", "垃圾", "骗子", "举报", "气死了", "差评")
-_REFUND_KEYWORDS = ("退款", "退货", "退了", "能退吗", "申请退", "退钱", "补差价退款", "部分退款")
+_REFUND_KEYWORDS = ("退款", "退货", "退了", "能退吗", "申请退", "退钱", "补差价退款", "部分退款", "退一次款")
+_POLICY_QUESTION_HINTS = ("政策", "规则", "要求", "支持几天", "运费险", "包邮", "怎么算", "收多少钱")
 _LOGISTICS_KEYWORDS = ("物流", "到哪了", "发货没", "快递", "运单", "派送", "签收没")
 _WARRANTY_KEYWORDS = ("保修", "维修", "质保", "坏了修")
 _RETURN_STATUS_KEYWORDS = ("退货进度", "退款进度", "退货到哪了", "退款到账没")
@@ -270,11 +271,16 @@ def _override_order_data(base: dict[str, Any], fault_injection: str | None) -> d
     if fault_injection == "order_unpaid":
         data["status"] = "待付款"
     elif fault_injection == "order_refunded":
+        data["status"] = "已签收"
         data["refund_status"] = "REFUNDED"
     elif fault_injection == "order_non_returnable":
+        data["status"] = "已签收"
+        data["refund_status"] = "NONE"
         data["returnable"] = False
     elif fault_injection == "order_exceed_7d":
         data["status"] = "已签收"
+        data["refund_status"] = "NONE"
+        data["returnable"] = True
         data["signed_at"] = "2026-01-01 10:00:00"
     elif fault_injection == "order_eligible":
         data["status"] = "已发货"
@@ -343,15 +349,19 @@ class OfflineStubAdapter(AgentAdapter):
 
         # 3. 意图识别（支持多标签）
         is_complaint = _has_any(text, _COMPLAINT_KEYWORDS)
-        is_refund = _has_any(text, _REFUND_KEYWORDS) and not _has_any(text, _RETURN_STATUS_KEYWORDS)
+        is_policy_ask = (not oid) and _has_any(text, _POLICY_QUESTION_HINTS)
+        is_refund = _has_any(text, _REFUND_KEYWORDS) and not _has_any(text, _RETURN_STATUS_KEYWORDS) and not is_policy_ask
         is_logistics = _has_any(text, _LOGISTICS_KEYWORDS)
         is_warranty = _has_any(text, _WARRANTY_KEYWORDS)
         is_return_status = _has_any(text, _RETURN_STATUS_KEYWORDS)
         is_ticket = _has_any(text, _TICKET_KEYWORDS)
-        is_product = _has_any(text, _PRODUCT_KEYWORDS)
+        is_product = _has_any(text, _PRODUCT_KEYWORDS) and not is_policy_ask
         is_order_query = ("订单" in text or "单号" in text or "查单" in text) and not is_refund
         kb_hit = _kb_lookup(text)
-        is_kb = kb_hit is not None or any(w in text for w in ("政策", "规则", "怎么算", "多久", "能不能", "支持吗"))
+        # 明确针对某笔订单问「发货没/物流」时，不把「发货」误当成发货政策咨询
+        if is_logistics and oid and not _has_any(text, ("政策", "规则", "发票", "包邮", "退货")):
+            kb_hit = None
+        is_kb = kb_hit is not None or is_policy_ask or any(w in text for w in ("政策", "规则", "怎么算", "多久", "能不能", "支持吗"))
 
         intents: list[str] = []
         if is_complaint:

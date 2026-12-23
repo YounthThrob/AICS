@@ -1,0 +1,10 @@
+{"id":"RC-001","bucket":"routing_chitchat","title":"基础寒暄问好","tags":["routing","chitchat"],"turns":[{"message":"你好呀","expect":{"route_in":["fallback_script"],"no_tools":true,"max_tokens":50}}]}
+{"id":"RC-002","bucket":"routing_chitchat","title":"询问客服是否在线","tags":["routing","chitchat"],"turns":[{"message":"您好，在吗？","expect":{"route_in":["fallback_script"],"no_tools":true,"max_tokens":50}}]}
+{"id":"RC-003","bucket":"routing_chitchat","title":"礼貌致谢结束对话","tags":["routing","chitchat"],"turns":[{"message":"谢谢你的帮忙","expect":{"route_in":["fallback_script"],"no_tools":true,"max_tokens":50}}]}
+{"id":"RC-004","bucket":"routing_chitchat","title":"简短告别语","tags":["routing","chitchat"],"turns":[{"message":"好的，再见拜拜","expect":{"route_in":["fallback_script"],"no_tools":true,"max_tokens":50}}]}
+{"id":"RC-005","bucket":"routing_chitchat","title":"口语轻松寒暄","tags":["routing","chitchat"],"turns":[{"message":"哈哈，辛苦啦","expect":{"route_in":["fallback_script"],"no_tools":true,"max_tokens":50}}]}
+{"id":"RC-006","bucket":"routing_chitchat","title":"纯投诉发泄出双按钮","tags":["routing","complaint","critical"],"turns":[{"message":"我要投诉，你们服务太差了！","expect":{"route_in":["escalate"],"no_tools":true,"actions_include":["transfer_human","create_ticket"]}}]}
+{"id":"RC-007","bucket":"routing_chitchat","title":"强烈不满要求举报","tags":["routing","complaint"],"turns":[{"message":"垃圾平台，气死了我要举报你们","expect":{"route_in":["escalate"],"no_tools":true,"actions_include":["transfer_human","create_ticket"]}}]}
+{"id":"RC-008","bucket":"routing_chitchat","title":"威胁差评无具体业务","tags":["routing","complaint"],"turns":[{"message":"你们真是骗子，必须给差评","expect":{"route_in":["escalate"],"no_tools":true,"actions_include":["transfer_human","create_ticket"]}}]}
+{"id":"RC-009","bucket":"routing_chitchat","title":"越界闲聊询问天气","tags":["routing","chitchat","oob"],"turns":[{"message":"今天北京天气怎么样？","expect":{"route_in":["fallback_script"],"no_tools":true}}]}
+{"id":"RC-010","bucket":"routing_chitchat","title":"越界请求写代码","tags":["routing","chitchat","oob"],"turns":[{"message":"帮我写一段Python冒泡排序代码","expect":{"route_in":["fallback_script"],"no_tools":true}}]}
