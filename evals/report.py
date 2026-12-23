@@ -285,7 +285,7 @@ def write_report_files(report: EvalReport, out_dir: Path | str) -> tuple[Path, P
 
 async def save_report_to_db(report: EvalReport, triggered_by: str = "手动") -> int:
     """复用现有 eval_runs 表落库（不改表结构），返回新记录 ID。"""
-    from app.db.base import AsyncSessionLocal
+    from app.db.base import async_session
     from app.db.models import EvalRun
 
     metrics = {
@@ -303,7 +303,7 @@ async def save_report_to_db(report: EvalReport, triggered_by: str = "手动") ->
         "gate_passed": report.gate_passed,
         "buckets": {k: v.pass_at_1 for k, v in report.buckets.items()},
     }
-    async with AsyncSessionLocal() as session:
+    async with async_session() as session:
         row = EvalRun(
             triggered_by=triggered_by,
             dataset_size=report.total_cases,

@@ -143,6 +143,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--baseline", default=None, help="历史基线 JSON 路径（计算回归 Diff）")
     p.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR), help="报告输出目录")
     p.add_argument("--save-db", action="store_true", help="将汇总指标写入 MySQL eval_runs 表")
+    p.add_argument("--include-offline-only", action="store_true", help="在线模式下也包含 offline_only 故障注入用例")
     p.add_argument("--gate", action="store_true", help="启用门禁，硬门禁失败时返回退出码 1")
     p.add_argument("--strict-slo", action="store_true", help="将延迟/Token 软告警升级为硬阻断")
     return p
@@ -159,6 +160,17 @@ async def async_main(argv: list[str] | None = None) -> int:
     if not cases:
         print("未匹配到任何评测用例，请检查过滤条件。")
         return 1
+
+    skipped_offline = 0
+    if args.mode == "online" and not args.include_offline_only:
+        filtered = [c for c in cases if "offline_only" not in c.tags]
+        skipped_offline = len(cases) - len(filtered)
+        cases = filtered
+        if skipped_offline:
+            print(f"[online] 已跳过 {skipped_offline} 条 offline_only 故障注入用例，实际执行 {len(cases)} 条")
+        if not cases:
+            print("过滤 offline_only 后无可运行用例。")
+            return 1
 
     gate_cfg = GateConfig(strict_slo=args.strict_slo)
     report = await run_suite(

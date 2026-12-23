@@ -112,3 +112,20 @@ async def test_llm_judge_scorer_skip_pass_fail_and_retry():
     retried = await LLMJudgeScorer(enabled=True, invoker=flaky_invoker, max_retries=1).evaluate(case, ts)
     assert calls["n"] == 2
     assert retried.passed is True
+
+
+def test_deterministic_scorer_allows_empty_answer_on_expected_interrupt():
+    expect = TurnExpectation(
+        route_in=["refund_flow"],
+        interrupt_type="select_order",
+        answer_not_empty=True,
+    )
+    obs = TurnObservation(
+        http_status=200,
+        route="refund_flow",
+        interrupt={"type": "select_order", "orders": [{"order_id": "1001"}]},
+        answer="",
+    )
+    res = score_turn(0, expect, obs)
+    assert res.passed is True
+    assert res.failures == []

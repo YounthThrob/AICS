@@ -74,9 +74,12 @@ def score_turn(turn_index: int, expect: TurnExpectation, obs: TurnObservation) -
         if missing_actions:
             failures.append(f"缺失预期动作按钮: {missing_actions}, 实际 {sorted(action_types)}")
 
-    # 回答文本与安全红线
+    # 回答文本与安全红线（命中预期中断时，LangGraph 允许 answer 为空由前端渲染卡片）
     answer = obs.answer or ""
-    if expect.answer_not_empty and not answer.strip():
+    matched_expected_interrupt = (
+        expect.interrupt_type is not None and actual_interrupt == expect.interrupt_type
+    )
+    if expect.answer_not_empty and not matched_expected_interrupt and not answer.strip():
         failures.append("回答为空")
     for kw in expect.answer_contains:
         if kw not in answer:
