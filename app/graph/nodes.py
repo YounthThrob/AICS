@@ -286,6 +286,17 @@ async def retrieve_knowledge(state) -> dict:
     hits = await retrieval.search_knowledge(
         search_query, strategy="hybrid_rerank", bm25_text=bm25_text)
     conf = compute_evidence_confidence(hits)
+
+    # 低分扩展词二次回捞:仅首轮置信度未过闸且有扩展词时触发,高分主路径零额外延迟
+    if conf.score < settings.evidence_confidence_threshold and expanded:
+        kw_query = " ".join(expanded[:3]).strip()
+        if kw_query and kw_query != search_query:
+            hits2 = await retrieval.search_knowledge(
+                kw_query, strategy="hybrid_rerank", bm25_text=bm25_text)
+            conf2 = compute_evidence_confidence(hits2)
+            if conf2.score > conf.score:
+                hits, conf = hits2, conf2
+
     base = {"evidence_confidence": conf.score,
             "retrieved_snapshot": snapshot_from_hits(hits)}
 

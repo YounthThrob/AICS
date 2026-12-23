@@ -57,3 +57,37 @@ def _aval(value):
     async def _f(*a, **k):
         return value
     return _f
+
+
+@pytest.mark.asyncio
+async def test_retrieve_knowledge_fallback_keyword_recall(monkeypatch):
+    """change-18: 首轮检索低分时，使用 expanded_keywords 执行二次回捞命中高分证据。"""
+    from langchain_core.messages import HumanMessage
+    from app.graph import nodes
+
+    calls: list[str] = []
+
+    async def fake_search(q, **kw):
+        calls.append(q)
+        if len(calls) == 1:
+            return [{"id": 1, "question": "无关", "answer": "无关",
+                     "rerank_score": 0.12, "section_path": "s", "content_type": "faq"}]
+        return [{"id": 2, "question": "运费与包邮", "answer": "满 99 元包邮",
+                 "rerank_score": 0.91, "section_path": "运费", "content_type": "faq"}]
+
+    async def fake_selfcheck(q, ev):
+        return {"useful": True, "reason": "ok"}
+
+    monkeypatch.setattr(nodes.retrieval, "search_knowledge", fake_search)
+    monkeypatch.setattr(nodes.selfcheck, "check_sufficient", fake_selfcheck)
+
+    state = {
+        "messages": [HumanMessage("请问商品包邮吗")],
+        "resolved_query": "请问商品包邮吗",
+        "expanded_keywords": ["包邮门槛", "运费标准"],
+        "conversation_id": 20,
+    }
+    out = await nodes.retrieve_knowledge(state)
+    assert len(calls) == 2
+    assert out["evidence_strong"] is True
+    assert "99" in out["evidence"]
