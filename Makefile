@@ -173,3 +173,12 @@ eval-ch07:
 
 eval-ch08:  ## ch08 验收样例端到端(需 make dev 全服务 + MCP Server 在跑 + 已应用 sql/ch08-ddl.sql)
 	uv run python -m scripts.eval_ch08
+
+eval-suite-offline:  ## 离线确定性 100 条黄金集全量评测（免外部服务，验证框架/断言/报告/门禁）
+	PYTHONPATH=. uv run python -m evals.runner --mode offline --respect-k-override --gate
+
+eval-suite:  ## 在线 100 条端到端评测（需 make dev 全服务运行）
+	PYTHONPATH=. uv run python -m evals.runner --mode online --k 1 --with-judge --gate
+
+eval-suite-stable:  ## 关键流程 Pass^3 稳定性门禁评测（需 make dev 全服务运行）
+	PYTHONPATH=. uv run python -m evals.runner --mode online --tag critical --k 3 --with-judge --gate
