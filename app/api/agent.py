@@ -5,7 +5,7 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.auth import AuthUser, require_roles, resolve_user_id
@@ -18,10 +18,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _views_from_state(state):
-    """从终态 messages 重建工具调用/结果轨迹(供评估/单测看模型选了什么工具)。"""
+def _extract_views(messages):
+    """从给定消息片段提取工具调用/结果视图。"""
     calls, results = [], []
-    for m in state.get("messages", []):
+    for m in messages:
         if isinstance(m, AIMessage) and m.tool_calls:
             for tc in m.tool_calls:
                 calls.append(ToolCallView(id=tc["id"], name=tc["name"], args=tc["args"]))
@@ -30,6 +30,22 @@ def _views_from_state(state):
                 tool_call_id=m.tool_call_id, name=m.name or "", ok=(m.status != "error"),
                 content=m.content))
     return calls, results
+
+
+def _views_from_state(state):
+    """从终态 messages 重建工具调用/结果轨迹(供评估/单测看模型选了什么工具)。"""
+    return _extract_views(state.get("messages", []))
+
+
+def _turn_views_from_state(state):
+    """仅提取最后一条 HumanMessage 之后的本轮工具调用/结果,避免多轮历史串扰。"""
+    msgs = state.get("messages", [])
+    last_human_idx = -1
+    for idx, m in enumerate(msgs):
+        if isinstance(m, HumanMessage):
+            last_human_idx = idx
+    turn_msgs = msgs[last_human_idx + 1:] if last_human_idx >= 0 else msgs
+    return _extract_views(turn_msgs)
 
 
 @router.post("/api/agent", response_model=AgentResponse)
@@ -54,11 +70,19 @@ async def run_agent(
 
     state = out["state"]
     calls, results = _views_from_state(state)
+    turn_calls, turn_results = _turn_views_from_state(state)
     return AgentResponse(
         conversation_id=out["conversation_id"],
         answer=resolve_answer(state),
         tool_calls=calls,
         tool_results=results,
+        turn_tool_calls=turn_calls,
+        turn_tool_results=turn_results,
         suggested_actions=runtime.dedup_actions(state.get("suggested_actions", [])),
         interrupt=out.get("interrupt"),
+        intent=str(state.get("intent") or ""),
+        intents=list(state.get("intents") or []),
+        route=str(state.get("route") or ""),
+        tokens_used=int(state.get("tokens_used") or 0),
+        trace=dict(state.get("trace") or {}),
     )

@@ -105,3 +105,59 @@ def test_agent_endpoint_502_on_generic_failure(monkeypatch):
 def test_agent_endpoint_422_on_missing_fields():
     client = TestClient(app)
     assert client.post("/api/agent", json={"message": "hi"}).status_code == 422
+
+
+def test_agent_endpoint_exposes_observability_fields(monkeypatch):
+    async def fake_run_turn(user_id, message, conversation_id):
+        state = {
+            **_fake_state_with_tool_trace(),
+            "intent": "物流",
+            "intents": ["物流"],
+            "route": "business",
+            "tokens_used": 320,
+            "trace": {"analyze_turn": {"ms": 120}},
+        }
+        return {"conversation_id": 12, "state": state}
+    monkeypatch.setattr(agent.runtime, "run_turn", fake_run_turn)
+    client = TestClient(app)
+    r = client.post("/api/agent", json={"user_id": "u1", "message": "订单 1001 到哪了"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["intent"] == "物流"
+    assert body["intents"] == ["物流"]
+    assert body["route"] == "business"
+    assert body["tokens_used"] == 320
+    assert body["trace"] == {"analyze_turn": {"ms": 120}}
+    assert [tc["name"] for tc in body["turn_tool_calls"]] == ["query_logistics"]
+    assert len(body["turn_tool_results"]) == 1
+
+
+def test_agent_endpoint_isolates_current_turn_tool_views(monkeypatch):
+    async def fake_run_turn(user_id, message, conversation_id):
+        ai1 = AIMessage("", tool_calls=[
+            {"name": "query_order", "args": {"order_id": "1001"}, "id": "c1"}])
+        tm1 = ToolMessage(content='{"status":"已发货"}', tool_call_id="c1", name="query_order")
+        state = {
+            "messages": [
+                HumanMessage("订单1001状态"),
+                ai1,
+                tm1,
+                AIMessage("订单1001已发货。"),
+                HumanMessage("谢谢"),
+                AIMessage("不客气！"),
+            ],
+            "answer": "不客气！",
+            "conversation_id": 15,
+            "intent": "闲聊",
+            "route": "fallback_script",
+        }
+        return {"conversation_id": 15, "state": state}
+    monkeypatch.setattr(agent.runtime, "run_turn", fake_run_turn)
+    client = TestClient(app)
+    r = client.post("/api/agent", json={"user_id": "u1", "message": "谢谢", "conversation_id": 15})
+    assert r.status_code == 200
+    body = r.json()
+    assert [tc["name"] for tc in body["tool_calls"]] == ["query_order"]
+    assert body["turn_tool_calls"] == []
+    assert body["turn_tool_results"] == []
+    assert body["route"] == "fallback_script"
